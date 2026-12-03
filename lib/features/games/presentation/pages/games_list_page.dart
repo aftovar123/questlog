@@ -5,8 +5,9 @@ import 'package:questlog/app/injection.dart';
 import 'package:questlog/features/games/domain/entities/genre.dart';
 import 'package:questlog/features/games/domain/usecases/get_games.dart';
 import 'package:questlog/features/games/domain/usecases/get_genres.dart';
-import 'package:questlog/features/games/presentation/cubit/games_cubit.dart';
-import 'package:questlog/features/games/presentation/cubit/games_state.dart';
+import 'package:questlog/features/games/presentation/bloc/games_bloc.dart';
+import 'package:questlog/features/games/presentation/bloc/games_event.dart';
+import 'package:questlog/features/games/presentation/bloc/games_state.dart';
 import 'package:questlog/features/games/presentation/cubit/genres_cubit.dart';
 import 'package:questlog/features/games/presentation/cubit/genres_state.dart';
 import 'package:questlog/features/games/presentation/widgets/game_carousel.dart';
@@ -20,7 +21,7 @@ class GamesListPage extends StatefulWidget {
 }
 
 class _GamesListPageState extends State<GamesListPage> {
-  late final GamesCubit _cubit;
+  late final GamesBloc _gamesBloc;
   late final GenresCubit _genresCubit;
   final _searchController = TextEditingController();
   String? _selectedGenre;
@@ -28,20 +29,20 @@ class _GamesListPageState extends State<GamesListPage> {
   @override
   void initState() {
     super.initState();
-    _cubit = GamesCubit(getIt<GetGames>())..loadGames();
+    _gamesBloc = GamesBloc(getIt<GetGames>())..add(const GamesRequested());
     _genresCubit = GenresCubit(getIt<GetGenres>());
   }
 
   @override
   void dispose() {
-    _cubit.close();
+    _gamesBloc.close();
     _genresCubit.close();
     _searchController.dispose();
     super.dispose();
   }
 
   void _reload() {
-    _cubit.loadGames(search: _searchController.text, genre: _selectedGenre);
+    _gamesBloc.add(GamesRequested(search: _searchController.text, genre: _selectedGenre));
   }
 
   @override
@@ -54,7 +55,7 @@ class _GamesListPageState extends State<GamesListPage> {
     final isCompact = MediaQuery.sizeOf(context).width < 460;
     return MultiBlocProvider(
       providers: [
-        BlocProvider.value(value: _cubit),
+        BlocProvider.value(value: _gamesBloc),
         BlocProvider.value(value: _genresCubit),
       ],
       child: Scaffold(
@@ -113,7 +114,7 @@ class _GamesListPageState extends State<GamesListPage> {
                       prefixIcon: const Icon(Icons.search),
                     ),
                     onChanged: (value) =>
-                        _cubit.searchDebounced(value, genre: _selectedGenre),
+                        _gamesBloc.add(GamesSearchChanged(value, genre: _selectedGenre)),
                     onSubmitted: (_) => _reload(),
                   ),
                 ),
@@ -185,7 +186,7 @@ class _GamesListPageState extends State<GamesListPage> {
                       return SingleChildScrollView(
                         child: ConstrainedBox(
                           constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                          child: BlocBuilder<GamesCubit, GamesState>(
+                          child: BlocBuilder<GamesBloc, GamesState>(
                             builder: (context, state) => switch (state) {
                               GamesInitial() || GamesLoading() => _StatusView(
                                 icon: Icons.sports_esports_rounded,
@@ -206,7 +207,8 @@ class _GamesListPageState extends State<GamesListPage> {
                                   games: games,
                                   hasMore: hasMore,
                                   isLoadingMore: isLoadingMore,
-                                  onLoadMore: _cubit.loadMore,
+                                  onLoadMore: () =>
+                                      _gamesBloc.add(const GamesNextPageRequested()),
                                 ),
                             },
                           ),

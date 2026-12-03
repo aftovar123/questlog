@@ -20,7 +20,8 @@ class DiaryListCubit extends Cubit<DiaryListState> {
   final GetGameDetail _getGameDetail;
   final DeleteDiaryEntry _deleteDiaryEntry;
 
-  // Same "restartable" pattern as GamesCubit: load() is reachable a second
+  // "Restartable" by hand (a Cubit has no event stream for bloc_concurrency's
+  // restartable() to work on, unlike GamesBloc): load() is reachable a second
   // time via the "Retry" button on DiaryListFailed, so a slow first call
   // must not be allowed to land after a faster, newer one.
   int _requestId = 0;
