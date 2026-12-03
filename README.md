@@ -4,7 +4,7 @@
 
 Catálogo de videojuegos hecho en Flutter, la idea de fondo 
 ("Letterboxd para videojuegos") es más grande; esta v1 se
-recorta a demostrar Clean Architecture, manejo de estado con Cubit, consumo
+recorta a demostrar Clean Architecture, manejo de estado con Bloc y Cubit, consumo
 real de API con Dio, persistencia local con Hive, y testing en varias capas.
 
 **Catálogo**
@@ -32,7 +32,7 @@ lib/
                     # GetGames/GetGameDetail/GetGenres (casos de uso)
       data/         # GameModel/GenreModel, GamesRemoteDataSource (RAWG),
                     # GamesRepositoryImpl
-      presentation/ # GamesCubit / GameDetailCubit + estados, páginas y
+      presentation/ # GamesBloc / GameDetailCubit + estados, páginas y
                     # widgets
     diary/
       domain/       # PlayStatus, DiaryEntry (entidad), DiaryRepository
@@ -50,7 +50,33 @@ las interfaces que `domain` define. `presentation` solo conoce `domain`
 
 Los errores se modelan como valores: `Result<T>` sellado (`Ok` / `Err`), nunca
 excepciones subiendo hasta la UI. El repositorio traduce `DioException` a un
-`Failure` de dominio; `GamesCubit` expone estados `Initial/Loading/Empty/Loaded/Failed`.
+`Failure` de dominio; `GamesBloc` expone estados `Initial/Loading/Empty/Loaded/Failed`.
+
+### Cubit o Bloc
+
+Por defecto, Cubit: métodos que emiten estados, sin ceremonia de eventos. Es lo
+que usan el detalle, los géneros, el diario y las estadísticas, donde cada
+acción llega sola y no compite con otra.
+
+El catálogo es un `GamesBloc` porque ahí el problema es cómo se cruzan los
+eventos: las teclas llegan más rápido que las respuestas, una búsqueda nueva
+debe ganarle a una vieja y el scroll puede pedir la misma página dos veces.
+Con Bloc, cada regla es un transformer en el evento:
+
+| Evento | Transformer | Qué resuelve |
+| --- | --- | --- |
+| `GamesSearchChanged` | debounce de 400ms + `restartable()` | no busca letra por letra |
+| `GamesRequested` (enter, chip, reintentar) | `restartable()`, sin debounce | busca ya y descarta la tecla pendiente |
+| `GamesNextPageRequested` | `droppable()` | ignora el scroll mientras carga una página |
+
+Las dos primeras comparten un solo handler (`GamesQueryEvent`), así una
+búsqueda nueva cancela la anterior sin importar cuál de las dos la empezó. El
+transformer combinado vive en `core/bloc/event_transformers.dart`.
+
+Antes, `GamesCubit` resolvía lo mismo a mano con un `Timer` y un contador de
+peticiones. Los Cubits que siguen usando ese contador (`DiaryListCubit`,
+`StatsCubit`) lo necesitan solo para el botón de reintentar, y no justifican
+pasar a eventos.
 
 ## Requisitos
 
@@ -72,17 +98,17 @@ reintentar — es intencional, demuestra el manejo de errores de red.
 - **Catálogo**: grid de juegos con búsqueda y filtro por género, consumiendo
   `/games` y `/genres` de RAWG en tiempo real — los chips reflejan la
   taxonomía real de la API, no una lista fija a mano.
-- **Búsqueda con debounce**: `searchDebounced` espera 400ms sin teclear antes
-  de buscar, en vez de pedir en cada tecla.
+- **Búsqueda con debounce**: `GamesSearchChanged` espera 400ms sin teclear
+  antes de buscar, en vez de pedir en cada tecla.
 - **Detalle enriquecido**: la tarjeta transiciona al instante (`Hero`) con los
   datos que ya trajo la navegación; una segunda llamada a `/games/{id}` la
   completa con géneros, plataformas y descripción, degradándose con gracia si
   esa llamada falla.
 - **Scroll infinito**: pagina con el campo `next` real que devuelve RAWG, no
   adivinando si una página llegó llena.
-- **Reentrada protegida**: un número de secuencia interno en el Cubit
-  descarta respuestas viejas que llegan tarde — el patrón "restartable" hecho
-  a mano, sin necesitar Bloc.
+- **Reentrada protegida**: en el catálogo, `restartable()` cancela la
+  búsqueda en curso cuando llega una nueva; en los Cubits del diario, un
+  número de secuencia interno descarta respuestas viejas que llegan tarde.
 - **Diario personal**: estado (Backlog/Jugando/Completado), calificación de 1
   a 5 y nota, persistidos con Hive (no `sqflite`, para que también funcione en
   Flutter Web vía IndexedDB). Calificación y nota se guardan juntas con una
@@ -111,9 +137,9 @@ de verdad, todos mockean la capa de repositorio.
 
 ```mermaid
 pie showData
-    title 92 tests, por capa
+    title 97 tests, por capa
     "diary" : 29
-    "Cubits de games" : 15
+    "Bloc y Cubits de games" : 20
     "widgets" : 15
     "estadísticas" : 11
     "parseo de RAWG" : 9
@@ -125,8 +151,10 @@ Lo que vale la pena señalar:
 
 - El repositorio del diario se prueba contra una instancia real de Hive
   (`hive_test`), no un mock — ahí sí importa probar la persistencia en sí.
-- Reentrada protegida en `GamesCubit`/`DiaryListCubit`: una respuesta vieja
+- Reentrada protegida en `GamesBloc`/`DiaryListCubit`: una respuesta vieja
   que llega tarde no puede pisar el estado de una más reciente.
+- Carrera entre scroll y búsqueda: una página que llega después de que empezó
+  una búsqueda nueva no se agrega a los resultados nuevos.
 - Debounce de búsqueda: varias teclas rápidas seguidas colapsan en una sola
   petición real, con el último valor.
 - `updatedAt` se sella con lo que lee un `Clock` inyectado, no con
